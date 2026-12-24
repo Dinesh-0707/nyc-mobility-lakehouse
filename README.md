@@ -1,90 +1,51 @@
+![NYC Mobility Lakehouse: Incremental, quality-checked pipelines for subway, taxi and weather data](docs/assets/banner.svg)
+
 # NYC Mobility Lakehouse
 
-**[Live dashboard](https://dinesh-0707.github.io/portfolio/nyc-mobility/)** · **[dbt docs & lineage graph](https://dinesh-0707.github.io/portfolio/nyc-mobility/dbt-docs/)** · **[Power BI project](powerbi/)** · [Portfolio write-up](https://dinesh-0707.github.io/portfolio/#/project/nyc-mobility-lakehouse)
+**Incremental, quality-checked pipelines for subway, taxi and weather data**
+
+![Python](https://img.shields.io/badge/Python-0D1B2E?style=flat-square&logo=python&logoColor=22D3EE) ![Apache Spark](https://img.shields.io/badge/Apache%20Spark-0D1B2E?style=flat-square&logo=apachespark&logoColor=22D3EE) ![dbt](https://img.shields.io/badge/dbt-0D1B2E?style=flat-square&logo=dbt&logoColor=22D3EE) ![Apache Airflow](https://img.shields.io/badge/Apache%20Airflow-0D1B2E?style=flat-square&logo=apacheairflow&logoColor=22D3EE) ![Power BI](https://img.shields.io/badge/Power%20BI-0D1B2E?style=flat-square)
+
+**[Live dashboard](https://dinesh-0707.github.io/portfolio/nyc-mobility/)** · [dbt docs and lineage](https://dinesh-0707.github.io/portfolio/nyc-mobility/dbt-docs/) · [Power BI project](powerbi/) · [Portfolio write-up](https://dinesh-0707.github.io/portfolio/#/project/nyc-mobility-lakehouse)
 
 [![ci](https://github.com/Dinesh-0707/nyc-mobility-lakehouse/actions/workflows/ci.yml/badge.svg)](https://github.com/Dinesh-0707/nyc-mobility-lakehouse/actions/workflows/ci.yml)
 [![e2e](https://github.com/Dinesh-0707/nyc-mobility-lakehouse/actions/workflows/e2e.yml/badge.svg)](https://github.com/Dinesh-0707/nyc-mobility-lakehouse/actions/workflows/e2e.yml)
 [![docker](https://github.com/Dinesh-0707/nyc-mobility-lakehouse/actions/workflows/docker.yml/badge.svg)](https://github.com/Dinesh-0707/nyc-mobility-lakehouse/actions/workflows/docker.yml)
 
-![Live dashboard](docs/dashboard.png)
+> **Deployment status.** Designed to run on AWS S3 and Databricks, with Terraform and an asset bundle included. It runs locally and in CI; this repository holds no evidence of a live cloud deployment.
 
-A production-style cloud data platform. It ingests **NYC subway ridership, taxi trips and
-weather**, processes them through **Bronze → Silver → Gold** layers on **AWS S3 + Databricks
-(Delta Lake)**, models analytics tables with **dbt**, orchestrates everything with **Airflow**,
-and serves the results to **Power BI**.
+| At a glance |  |
+|---|---|
+| **What it is** | A Bronze, Silver and Gold pipeline that turns public subway, taxi and weather data into analytics tables and dashboards. |
+| **Why it matters** | Analysts need trusted, joined, up-to-date data before they can ask how travel shifts with the weather. |
+| **Skills shown** | Data architecture, incremental processing, data quality, orchestration, dimensional modelling. |
+| **What was achieved** | A working pipeline with an end-to-end test on real data, a dbt star schema and a five-page Power BI project on January 2024 data. |
 
-The analysis question: *how do New Yorkers split between subway and taxi, by borough and hour,
-and how much does the weather move that split?*
+## Project overview
+
+The platform ingests NYC subway ridership, yellow taxi trips and hourly weather, processes them through Bronze, Silver and Gold layers with PySpark and Delta Lake, models them with dbt, orchestrates runs with Airflow and serves the results to Power BI and a web dashboard.
+
+![Dashboard](docs/dashboard.png)
+
+## Business problem
+
+**How do New Yorkers split between subway and taxi, by borough and hour, and how much does the weather move that split?** Answering it repeatedly needs three sources with different formats and publishing schedules to be loaded incrementally, checked and joined. That supports transport planning and demand analysis.
 
 | Data source | Type | Volume | Ingestion |
 |---|---|---|---|
-| [MTA Subway Hourly Ridership](https://data.ny.gov/Transportation/MTA-Subway-Hourly-Ridership-2020-2024/wujg-7c2s) | REST API (Socrata) | ~70k rows/day, ~25M rows/year | incremental by watermark, paginated |
-| [NYC TLC Yellow Taxi Trips](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page) | monthly Parquet files | ~3M trips/month, ~40M/year | batch, publication-aware |
-| [Open-Meteo Historical Weather](https://open-meteo.com/en/docs/historical-weather-api) | REST API | hourly | incremental by date window |
-| TLC Taxi Zone Lookup | CSV reference file | 265 rows | full refresh |
+|  [MTA Subway Hourly Ridership](https://data.ny.gov/Transportation/MTA-Subway-Hourly-Ridership-2020-2024/wujg-7c2s)  |  REST API (Socrata)  |  ~70k rows/day, ~25M rows/year  |  incremental by watermark, paginated  |
+|  [NYC TLC Yellow Taxi Trips](https://www.nyc.gov/site/tlc/about/tlc-trip-record-data.page)  |  monthly Parquet files  |  ~3M trips/month, ~40M/year  |  batch, publication-aware  |
+|  [Open-Meteo Historical Weather](https://open-meteo.com/en/docs/historical-weather-api)  |  REST API  |  hourly  |  incremental by date window  |
+|  TLC Taxi Zone Lookup  |  CSV reference file  |  265 rows  |  full refresh  |
 
----
+## Objectives
 
-## Architecture
+- Load each source incrementally and safely repeat any run.
+- Stop bad rows from reaching reporting tables and keep evidence of what was rejected.
+- Publish a tested star schema for analysis.
+- Make lineage, logging and cost visible.
 
-```mermaid
-flowchart LR
-    subgraph Sources
-        A1[MTA Socrata API]
-        A2[Open-Meteo API]
-        A3[TLC Parquet files<br/>CloudFront]
-    end
-
-    subgraph Airflow["Airflow (orchestration, retries, alerts)"]
-        I[Python ingestion<br/>watermarks · retries · lineage]
-    end
-
-    subgraph S3["AWS S3 data lake"]
-        R[(raw/<br/>immutable source files)]
-    end
-
-    subgraph DBX["Databricks · Unity Catalog · Delta Lake"]
-        B[(bronze<br/>Auto Loader, append-only)]
-        S[(silver<br/>typed · deduped · DQ · MERGE)]
-        Q[(silver.*_quarantine)]
-        G[(gold<br/>dbt star schema)]
-        O[(ops<br/>runs · DQ results · cost)]
-    end
-
-    PBI[Power BI<br/>via serverless SQL warehouse]
-    M[Marquez<br/>OpenLineage]
-
-    A1 & A2 & A3 --> I --> R
-    R -- PySpark streaming<br/>availableNow --> B
-    B -- PySpark foreachBatch --> S
-    S -. failed rules .-> Q
-    S -- dbt incremental merge --> G
-    G --> PBI
-    I & B & S & G -. lineage .-> M
-    I & S -. metrics .-> O --> PBI
-```
-
-### How it maps to the brief
-
-| Requirement | Implementation |
-|---|---|
-| Ingest from APIs and batch files | [`ingestion/mta_ridership.py`](src/mobility/ingestion/mta_ridership.py) (paginated API), [`weather.py`](src/mobility/ingestion/weather.py) (API), [`tlc_batch.py`](src/mobility/ingestion/tlc_batch.py) (streams 50 MB Parquet files to S3 with multipart upload) |
-| Raw data in a cloud data lake | S3 bucket provisioned in [`infra/terraform/s3.tf`](infra/terraform/s3.tf): versioning, encryption, TLS-only, lifecycle tiering of `raw/` |
-| Bronze / Silver / Gold | [`spark/bronze.py`](src/mobility/spark/bronze.py), [`spark/silver.py`](src/mobility/spark/silver.py), [`dbt/models/marts`](dbt/models/marts) |
-| PySpark transformations | typed casts, array explode (weather), deterministic trip IDs, window dedupe, Delta MERGE |
-| dbt analytical models | star schema: 4 dims, 4 facts, 3 ops reports, seeds, 40+ tests, exposure for the Power BI dashboard |
-| Airflow orchestration | [`airflow/dags/nyc_mobility_pipeline.py`](airflow/dags/nyc_mobility_pipeline.py) (daily) + weekly maintenance DAG |
-| Data quality | row-level rules with quarantine and a batch failure threshold ([`quality/`](src/mobility/quality)), dbt tests, source freshness, reconciliation and volume-anomaly tests |
-| Power BI | ready-to-open Power BI project in [`powerbi/`](powerbi): star-schema semantic model (TMDL) with 27 DAX measures, 5 report pages (PBIR), and real January 2024 gold data. Validated in CI against Microsoft's schemas and Tabular Object Model; refreshed by Airflow after `dbt build` |
-| **Incremental processing** | ingestion watermarks → Auto Loader / file-stream checkpoints → Delta change stream + MERGE → dbt incremental merge with a late-data lookback |
-| **Automated retries** | HTTP backoff with jitter + Retry-After; Airflow exponential retries; Databricks task retries |
-| **Logging** | structured JSON logs carrying `run_id`, durations and row counts ([`logging_utils.py`](src/mobility/logging_utils.py)); run manifests → `ops.ingestion_runs` |
-| **Data lineage** | OpenLineage from ingestion (custom emitter), Spark (listener), Airflow (provider) and dbt into Marquez; dbt docs graph down to the exposure |
-| **Cost monitoring** | AWS Cost Explorer + Databricks `system.billing` → `ops.cost_daily`, month-end forecast vs budget with Slack alerts ([`cost/monitor.py`](src/mobility/cost/monitor.py)); AWS Budgets in Terraform |
-
----
-
-## Engineering decisions
+## Solution and methodology
 
 **Incremental end to end, idempotent at every hop.**
 - Ingestion keeps an exclusive-upper-bound watermark per source in the lake (`_state/`).
@@ -126,7 +87,88 @@ sources join hour to hour without DST errors.
 
 More detail: [docs/architecture.md](docs/architecture.md).
 
----
+### Capability map
+
+| Requirement | Implementation |
+|---|---|
+| Ingest from APIs and batch files | [`ingestion/mta_ridership.py`](src/mobility/ingestion/mta_ridership.py) (paginated API), [`weather.py`](src/mobility/ingestion/weather.py) (API), [`tlc_batch.py`](src/mobility/ingestion/tlc_batch.py) (streams 50 MB Parquet files to S3 with multipart upload) |
+| Raw data in a cloud data lake | S3 bucket provisioned in [`infra/terraform/s3.tf`](infra/terraform/s3.tf): versioning, encryption, TLS-only, lifecycle tiering of `raw/` |
+| Bronze / Silver / Gold | [`spark/bronze.py`](src/mobility/spark/bronze.py), [`spark/silver.py`](src/mobility/spark/silver.py), [`dbt/models/marts`](dbt/models/marts) |
+| PySpark transformations | typed casts, array explode (weather), deterministic trip IDs, window dedupe, Delta MERGE |
+| dbt analytical models | star schema: 4 dims, 4 facts, 3 ops reports, seeds, 40+ tests, exposure for the Power BI dashboard |
+| Airflow orchestration | [`airflow/dags/nyc_mobility_pipeline.py`](airflow/dags/nyc_mobility_pipeline.py) (daily) + weekly maintenance DAG |
+| Data quality | row-level rules with quarantine and a batch failure threshold ([`quality/`](src/mobility/quality)), dbt tests, source freshness, reconciliation and volume-anomaly tests |
+| Power BI | ready-to-open Power BI project in [`powerbi/`](powerbi): star-schema semantic model (TMDL) with 27 DAX measures, 5 report pages (PBIR), and real January 2024 gold data. Validated in CI against Microsoft's schemas and Tabular Object Model; refreshed by Airflow after `dbt build` |
+| **Incremental processing** | ingestion watermarks → Auto Loader / file-stream checkpoints → Delta change stream + MERGE → dbt incremental merge with a late-data lookback |
+| **Automated retries** | HTTP backoff with jitter + Retry-After; Airflow exponential retries; Databricks task retries |
+| **Logging** | structured JSON logs carrying `run_id`, durations and row counts ([`logging_utils.py`](src/mobility/logging_utils.py)); run manifests → `ops.ingestion_runs` |
+| **Data lineage** | OpenLineage from ingestion (custom emitter), Spark (listener), Airflow (provider) and dbt into Marquez; dbt docs graph down to the exposure |
+| **Cost monitoring** | AWS Cost Explorer + Databricks `system.billing` → `ops.cost_daily`, month-end forecast vs budget with Slack alerts ([`cost/monitor.py`](src/mobility/cost/monitor.py)); AWS Budgets in Terraform |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Sources
+        A1[MTA Socrata API]
+        A2[Open-Meteo API]
+        A3[TLC Parquet files<br/>CloudFront]
+    end
+
+    subgraph Airflow["Airflow (orchestration, retries, alerts)"]
+        I[Python ingestion<br/>watermarks · retries · lineage]
+    end
+
+    subgraph S3["AWS S3 data lake"]
+        R[(raw/<br/>immutable source files)]
+    end
+
+    subgraph DBX["Databricks · Unity Catalog · Delta Lake"]
+        B[(bronze<br/>Auto Loader, append-only)]
+        S[(silver<br/>typed · deduped · DQ · MERGE)]
+        Q[(silver.*_quarantine)]
+        G[(gold<br/>dbt star schema)]
+        O[(ops<br/>runs · DQ results · cost)]
+    end
+
+    PBI[Power BI<br/>via serverless SQL warehouse]
+    M[Marquez<br/>OpenLineage]
+
+    A1 & A2 & A3 --> I --> R
+    R -- PySpark streaming<br/>availableNow --> B
+    B -- PySpark foreachBatch --> S
+    S -. failed rules .-> Q
+    S -- dbt incremental merge --> G
+    G --> PBI
+    I & B & S & G -. lineage .-> M
+    I & S -. metrics .-> O --> PBI
+```
+
+## Technology stack
+
+| Layer | Implemented with |
+|---|---|
+| Ingestion | Python, REST APIs, Parquet batch files |
+| Processing and storage | PySpark, Delta Lake |
+| Modelling | dbt star schema and tests |
+| Orchestration | Apache Airflow, Docker Compose |
+| Lineage | OpenLineage, Marquez |
+| Reporting | Power BI project, static web dashboard |
+| Cloud target (not deployed) | AWS S3, Databricks, Terraform |
+
+## Key findings and results
+
+The result of this project is the platform and its checks; it does not report a causal finding about weather.
+
+- The bundled January 2024 extract records 2,186,449 subway ridership records, 744 weather records and one TLC taxi file ([dashboard data](dashboard/data.json)).
+- Quality rules flag real anomalies, for example 35,504 taxi rows with negative totals out of 2,964,624 checked.
+- The end-to-end script asserts reconciliation, idempotency and incremental loading on real data.
+
+## Business value
+
+**Demonstrated:** repeatable loading, quality gates and a reporting model on real public data.
+
+**Potential application:** the same pattern could give a transport or operations team one trusted view of demand. Cost monitoring is implemented in code but collects figures only on a real cloud deployment.
 
 ## Gold data model
 
@@ -143,9 +185,26 @@ erDiagram
     dim_subway_station ||--o{ fct_subway_ridership_hourly : station_complex_id
 ```
 
----
+## Repository structure
 
-## Run it
+```
+src/mobility/
+  ingestion/      API + batch ingestion, watermarks, manifests
+  spark/          bronze (Auto Loader / file streams), silver (DQ + MERGE), ops, maintenance
+  quality/        declarative rules, Spark evaluator, thresholds
+  cost/           AWS + Databricks cost collection and budget forecasting
+  publish/        Power BI refresh
+  lineage.py      OpenLineage emitter    logging_utils.py  JSON logs
+  http_client.py  retries/backoff        storage.py        S3 / local abstraction
+dbt/              staging -> intermediate -> marts (core + ops), seeds, tests, exposure
+airflow/dags/     daily pipeline + weekly maintenance
+databricks/       asset bundle job definitions
+infra/terraform/  S3, IAM, Unity Catalog, SQL warehouse, cluster policy, budgets
+powerbi/          model, DAX measures, report spec
+tests/            unit tests (Spark tests auto-skip without Java)
+```
+
+## Getting started
 
 ### Locally, without Airflow (needs Python 3.11+ and Java 17+)
 
@@ -225,23 +284,22 @@ report healthy, a check that both DAGs register with no import errors, then a ru
 pipeline DAG through the scheduler. It passes only if every task succeeds, from ingest
 through dbt build and its tests.
 
----
+## Limitations and assumptions
 
-## Repository layout
+- No live AWS or Databricks deployment is evidenced, so cloud performance and cost are untested.
+- The shipped dashboard data covers January 2024 only.
+- The Power BI model expects a specific local folder unless the DataFolder parameter is changed ([instructions](powerbi/README.md)).
 
-```
-src/mobility/
-  ingestion/      API + batch ingestion, watermarks, manifests
-  spark/          bronze (Auto Loader / file streams), silver (DQ + MERGE), ops, maintenance
-  quality/        declarative rules, Spark evaluator, thresholds
-  cost/           AWS + Databricks cost collection and budget forecasting
-  publish/        Power BI refresh
-  lineage.py      OpenLineage emitter    logging_utils.py  JSON logs
-  http_client.py  retries/backoff        storage.py        S3 / local abstraction
-dbt/              staging -> intermediate -> marts (core + ops), seeds, tests, exposure
-airflow/dags/     daily pipeline + weekly maintenance
-databricks/       asset bundle job definitions
-infra/terraform/  S3, IAM, Unity Catalog, SQL warehouse, cluster policy, budgets
-powerbi/          model, DAX measures, report spec
-tests/            unit tests (Spark tests auto-skip without Java)
-```
+## Skills demonstrated
+
+- Lakehouse design with Bronze, Silver and Gold contracts.
+- Watermarks, checkpoints and MERGE for idempotent incremental processing.
+- Rule-based data quality, quarantine, dbt tests and lineage.
+- Airflow orchestration, infrastructure as code and CI.
+
+## Author
+
+**Dinesh Navaneethan**<br>
+MSc Artificial Intelligence with Business Strategy — Aston University
+
+[Portfolio](https://dinesh-0707.github.io/portfolio/) · [LinkedIn](https://www.linkedin.com/in/dineshnavaneethan/)
