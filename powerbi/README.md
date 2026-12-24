@@ -24,7 +24,7 @@ powerbi/
    further setup:
 
    ```
-   git clone https://github.com/Dinesh-0707/Cloud-Data-Engineering-platform C:\Projects\Cloud-Data-Engineering-platform
+   git clone https://github.com/Dinesh-0707/nyc-mobility-lakehouse C:\Projects\Cloud-Data-Engineering-platform
    ```
 
 3. Double-click `powerbi\NYCMobility.pbip`.
